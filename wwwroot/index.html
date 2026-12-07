@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>HTTH Treo</title>
+<style>
+  body { font-family: sans-serif; background: #222; color: #eee; text-align: center; margin: 0; padding: 8px; }
+  canvas { max-width: 100%; background: #000; }
+  #pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-width: 320px; margin: 8px auto; }
+  button { padding: 12px 0; font-size: 16px; }
+  #status { font-size: 13px; color: #9c9; }
+</style>
+</head>
+<body>
+  <div>
+    <select id="win"></select>
+    <button id="go">Kết nối</button>
+    <span id="status">chưa kết nối</span>
+  </div>
+  <canvas id="cv" width="240" height="320"></canvas>
+  <div id="pad"></div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const statusEl = document.getElementById('status');
+let ws = null, lastFrame = 0;
+
+const layout = ['SoftL','Up','SoftR','Left','Enter','Right','1','Down','3','4','5','6','7','8','9','Star','0','Pound'];
+const pad = document.getElementById('pad');
+layout.forEach(k => {
+  const b = document.createElement('button');
+  b.textContent = k;
+  b.onpointerdown = e => { e.preventDefault(); send('down', k); };
+  b.onpointerup = b.onpointerleave = () => send('up', k);
+  pad.appendChild(b);
+});
+
+function send(t, k) { if (ws && ws.readyState === 1) ws.send(t + ':' + k); }
+
+async function loadWindows() {
+  const list = await (await fetch('/windows')).json();
+  const sel = document.getElementById('win');
+  sel.innerHTML = '';
+  list.forEach(w => sel.add(new Option(w.title + ' (' + w.hwnd + ')', w.hwnd)));
+  if (!list.length) statusEl.textContent = 'không thấy cửa sổ KEmulator';
+}
+
+document.getElementById('go').onclick = () => {
+  const hwnd = document.getElementById('win').value;
+  if (!hwnd) return;
+  if (ws) ws.close();
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?hwnd=' + hwnd);
+  ws.binaryType = 'blob';
+  ws.onopen = () => statusEl.textContent = 'đã kết nối';
+  ws.onclose = () => statusEl.textContent = 'mất kết nối';
+  ws.onmessage = async e => {
+    const bmp = await createImageBitmap(e.data);
+    cv.width = bmp.width; cv.height = bmp.height;
+    ctx.drawImage(bmp, 0, 0);
+    lastFrame = Date.now();
+  };
+};
+
+// Hiện "lần cuối nhận hình" để biết game còn chạy không
+setInterval(() => {
+  if (ws && ws.readyState === 1 && lastFrame)
+    statusEl.textContent = 'đã kết nối, hình cách đây ' + Math.round((Date.now() - lastFrame) / 1000) + 's';
+}, 1000);
+
+// Phím trên bàn phím máy tính
+const map = { ArrowUp:'Up', ArrowDown:'Down', ArrowLeft:'Left', ArrowRight:'Right', Enter:'Enter' };
+addEventListener('keydown', e => { if (e.repeat) return; const k = map[e.key] || (/^[0-9]$/.test(e.key) ? e.key : null); if (k) send('down', k); });
+addEventListener('keyup', e => { const k = map[e.key] || (/^[0-9]$/.test(e.key) ? e.key : null); if (k) send('up', k); });
+
+loadWindows();
+</script>
+</body>
+</html>
